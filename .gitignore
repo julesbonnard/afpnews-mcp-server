@@ -8,3 +8,8 @@ build
 .cortex
 .agents
 docs
+
+.dev.vars*
+!.dev.vars.example
+!.env.example
+.cloudflare/

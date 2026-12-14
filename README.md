@@ -111,17 +111,17 @@ The HTTP transport is built as a plain [Hono](https://hono.dev) app with no serv
 Cloudflare Worker via `src/http/worker.ts` — no KV, Durable Objects, or other bindings needed.
 
 ```bash
-bunx wrangler login
-bunx wrangler secret put APICORE_API_KEY
-bunx wrangler secret put JWT_SECRET
+bunx cf auth login
+bunx cf workers secrets update APICORE_API_KEY --worker afpnews-mcp-server --type secret_text
+bunx cf workers secrets update JWT_SECRET --worker afpnews-mcp-server --type secret_text
 ```
 
-Edit `wrangler.toml`'s `[vars]` (`APICORE_BASE_URL`, `MCP_SERVER_URL` — the latter must match your
+(the value is prompted for, or read from stdin). Edit the `env` text bindings in `cloudflare.config.ts` (`APICORE_BASE_URL`, `MCP_SERVER_URL` — the latter must match your
 actual `*.workers.dev` subdomain or custom domain), then:
 
 ```bash
-bun run dev:worker      # local dev server via workerd (bunx wrangler dev)
-bun run deploy:worker   # bunx wrangler deploy
+bun run dev:worker      # local dev server via workerd (bunx cf dev)
+bun run deploy:worker   # bunx cf deploy
 ```
 
 Rate limiting isn't implemented in-process (it would be per-isolate and largely pointless on the
