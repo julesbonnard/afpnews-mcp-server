@@ -13,8 +13,9 @@ import {
   type OAuthMetadata,
   type AuthMetadataOptions,
   type McpRequestContext,
+  type McpServer,
 } from '@modelcontextprotocol/server';
-import { createServer, type AfpAuthToken } from '../mcp-server.js';
+import { buildServer, type AfpAuthToken } from '../mcp-server.js';
 import {
   deriveKey,
   sha256Base64Url,
@@ -29,6 +30,8 @@ import { buildLoginPage } from './login-page.js';
 import { buildAllowedUris, isAllowedRedirectUri, generateNonce } from './security.js';
 import { ApiCore } from 'afpnews-api';
 
+export { buildServer };
+
 export type HttpConfig = {
   apiKey: string;
   afpBaseUrl: string | undefined;
@@ -38,12 +41,35 @@ export type HttpConfig = {
   allowedUris: string[];
 };
 
+export type HttpAppConfig = Pick<HttpConfig, 'jwtSecret' | 'serverUrl' | 'allowedUris'> & {
+  /** A fresh, signed-out AFP client. */
+  afpClient: () => ApiCore;
+  /** Checked once AFP has accepted the user, at sign-in and at each renewal. */
+  isAllowed?: (username: string) => Promise<boolean>;
+  /** `apicore` is signed in as `username`, whom AFP has accepted. Defaults to buildServer. */
+  createServer?: (apicore: ApiCore, username: string) => McpServer;
+  /** Accept Microsoft Power Platform redirect URIs, which are specific to each connector. */
+  allowPowerPlatform?: boolean;
+};
+
+function assertStrongSecret(secret: string | undefined): asserts secret is string {
+  if (!secret || secret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters');
+}
+
+function defaultAppConfig({ apiKey, afpBaseUrl, ...config }: HttpConfig): HttpAppConfig {
+  return {
+    ...config,
+    afpClient: () => new ApiCore({ baseUrl: afpBaseUrl, apiKey }),
+    allowPowerPlatform: true,
+  };
+}
+
 export function resolveHttpConfig(env: Record<string, string | undefined> = process.env): HttpConfig {
   const apiKey = env.APICORE_API_KEY?.trim();
   if (!apiKey) throw new Error('APICORE_API_KEY environment variable is required');
 
   const jwtSecret = env.JWT_SECRET;
-  if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters');
+  assertStrongSecret(jwtSecret);
 
   const serverUrl = env.MCP_SERVER_URL?.replace(/\/$/, '');
   if (!serverUrl) throw new Error('MCP_SERVER_URL is required in HTTP mode (e.g. https://news-mcp.example.com)');
@@ -59,8 +85,18 @@ export function resolveHttpConfig(env: Record<string, string | undefined> = proc
   return { apiKey, afpBaseUrl, jwtSecret, serverUrl, port, allowedUris };
 }
 
-export async function createHttpApp(config: HttpConfig) {
-  const { apiKey, afpBaseUrl, jwtSecret, serverUrl, allowedUris } = config;
+export async function createHttpApp(config: HttpConfig | HttpAppConfig) {
+  const {
+    jwtSecret,
+    serverUrl,
+    allowedUris,
+    afpClient,
+    isAllowed = async () => true,
+    createServer = buildServer,
+    allowPowerPlatform = false,
+  } = 'afpClient' in config ? config : defaultAppConfig(config);
+
+  assertStrongSecret(jwtSecret);
 
   console.debug(`Allowed redirect URIs: localhost/* + ${allowedUris.filter(u => !u.includes('localhost')).join(', ')}`);
 
@@ -88,8 +124,6 @@ export async function createHttpApp(config: HttpConfig) {
     resourceServerUrl: resourceUrl,
     resourceName: 'AFP News MCP',
   };
-
-  const makeAfpClient = () => new ApiCore({ baseUrl: afpBaseUrl, apiKey });
 
   const mintTokenResponse = async (afpToken: AfpAuthToken, username: string) => {
     const accessToken = await encryptAfpToken(accessKey, {
@@ -127,16 +161,15 @@ export async function createHttpApp(config: HttpConfig) {
   const mcpHandler = createMcpHandler(
     async (ctx: McpRequestContext) => {
       const extra = ctx.authInfo?.extra as { accessToken: string; refreshToken: string } | undefined;
-      if (!extra) throw new Error('Missing AFP auth context');
-      return createServer({
-        apiKey,
-        baseUrl: afpBaseUrl,
-        authToken: {
-          accessToken: extra.accessToken,
-          refreshToken: extra.refreshToken,
-          tokenExpires: (ctx.authInfo?.expiresAt ?? 0) * 1000,
-        },
-      });
+      if (!ctx.authInfo || !extra) throw new Error('Missing AFP auth context');
+      const apicore = afpClient();
+      apicore.token = {
+        accessToken: extra.accessToken,
+        refreshToken: extra.refreshToken,
+        tokenExpires: (ctx.authInfo.expiresAt ?? 0) * 1000,
+        authType: 'credentials',
+      };
+      return createServer(apicore, ctx.authInfo.clientId);
     },
     { legacy: 'stateless', onerror: (error) => console.error('MCP handler error:', error) },
   );
@@ -171,7 +204,7 @@ export async function createHttpApp(config: HttpConfig) {
     if (!redirect_uri || !code_challenge) {
       return c.text('Missing required OAuth2 parameters', 400);
     }
-    if (!isAllowedRedirectUri(redirect_uri, allowedUris)) {
+    if (!isAllowedRedirectUri(redirect_uri, allowedUris, allowPowerPlatform)) {
       return c.text('Invalid redirect_uri: not in the allowed list', 400);
     }
     const nonce = generateNonce();
@@ -191,6 +224,8 @@ export async function createHttpApp(config: HttpConfig) {
   };
 
   app.post('/oauth/token', async (c) => {
+    // RFC 6749 §5.1
+    c.header('Cache-Control', 'no-store');
     const body = await parseTokenRequestBody(c);
     if (!body) {
       return c.json({ error: 'invalid_request', error_description: 'Invalid request body' }, 400);
@@ -202,14 +237,17 @@ export async function createHttpApp(config: HttpConfig) {
       if (!reqUsername || !reqPassword || !redirect_uri || !code_challenge) {
         return c.json({ error: 'invalid_request', error_description: 'Missing required fields' }, 400);
       }
-      if (!isAllowedRedirectUri(redirect_uri, allowedUris)) {
+      if (!isAllowedRedirectUri(redirect_uri, allowedUris, allowPowerPlatform)) {
         return c.json({ error: 'invalid_request', error_description: 'Invalid redirect_uri' }, 400);
       }
       let afpToken: AfpAuthToken;
       try {
-        afpToken = await makeAfpClient().authenticate({ username: reqUsername, password: reqPassword });
+        afpToken = await afpClient().authenticate({ username: reqUsername, password: reqPassword });
       } catch {
         return c.json({ error: 'invalid_grant', error_description: 'Identifiants AFP invalides' }, 401);
+      }
+      if (!(await isAllowed(reqUsername))) {
+        return c.json({ error: 'access_denied', error_description: 'This account has no access' }, 403);
       }
       const code = await encryptAuthCode(authCodeKey, {
         u: reqUsername,
@@ -260,14 +298,18 @@ export async function createHttpApp(config: HttpConfig) {
       } catch {
         return c.json({ error: 'invalid_grant', error_description: 'Invalid refresh token' }, 401);
       }
+      let newAfpToken: AfpAuthToken;
       try {
-        const client = makeAfpClient();
+        const client = afpClient();
         client.token = { accessToken: '', refreshToken: afpRefreshToken, tokenExpires: 0, authType: 'credentials' };
-        const newAfpToken: AfpAuthToken = await client.authenticate();
-        return c.json(await mintTokenResponse(newAfpToken, username));
+        newAfpToken = await client.authenticate();
       } catch {
         return c.json({ error: 'invalid_grant', error_description: 'Refresh token expired, please sign in again' }, 401);
       }
+      if (!(await isAllowed(username))) {
+        return c.json({ error: 'invalid_grant', error_description: 'This account has no access' }, 401);
+      }
+      return c.json(await mintTokenResponse(newAfpToken, username));
     }
 
     return c.json({ error: 'unsupported_grant_type' }, 400);

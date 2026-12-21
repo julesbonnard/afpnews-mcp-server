@@ -11,7 +11,7 @@ export function buildAllowedUris(env: Record<string, string | undefined> = proce
   return extra.split(',').map(s => s.trim()).filter(Boolean);
 }
 
-export function isAllowedRedirectUri(uri: string, allowedUris: string[]): boolean {
+export function isAllowedRedirectUri(uri: string, allowedUris: string[], allowPowerPlatform = false): boolean {
   try {
     const url = new URL(uri);
     // Claude Code uses a local HTTP server on a random port
@@ -21,7 +21,7 @@ export function isAllowedRedirectUri(uri: string, allowedUris: string[]): boolea
     // Microsoft Copilot Studio / Power Platform: every custom connector gets its own
     // region + connector-id redirect path under this Microsoft-owned host, so an exact
     // allowlist entry can't be added ahead of time — trust the whole host+path shape instead.
-    if (url.protocol === 'https:' && url.hostname.endsWith('.consent.azure-apim.net') && url.pathname.startsWith('/redirect/')) {
+    if (allowPowerPlatform && url.protocol === 'https:' && url.hostname.endsWith('.consent.azure-apim.net') && url.pathname.startsWith('/redirect/')) {
       return true;
     }
     // Explicit https whitelist (exact match)

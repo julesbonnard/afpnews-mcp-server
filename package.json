@@ -3,15 +3,25 @@
   "version": "3.4.0",
   "description": "",
   "main": "src/index.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./definitions": "./src/definitions.ts",
-    "./server": "./src/mcp-server.ts"
+    "./server": "./src/mcp-server.ts",
+    "./http": {
+      "types": "./src/http/server.ts",
+      "default": "./dist/http.js"
+    }
   },
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
+    "build": "bun build src/http/server.ts --target=browser --external afpnews-api --external zod --outfile=dist/http.js",
+    "prepack": "bun run build",
     "typecheck": "tsc --noEmit",
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
     "test": "bun test src/__tests__/",
