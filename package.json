@@ -26,24 +26,23 @@
   "packageManager": "bun@1.4.2",
   "dependencies": {
     "@modelcontextprotocol/hono": "^2.0.2",
-    "@modelcontextprotocol/server": "^2.4.0",
-    "hono": "^4.13.16",
-    "jose": "^6.2.15"
+    "@modelcontextprotocol/server": "^2.6.0",
+    "hono": "^5.0.4",
+    "jose": "^6.3.1"
   },
   "peerDependencies": {
     "afpnews-api": "^3.8.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^2.0.0",
-    "@modelcontextprotocol/client": "^2.4.0",
-    "@types/bun": "^1.4.4",
-    "@types/node": "^26.6.6",
-    "afpnews-api": "^3.8.0",
-    "cf": "^1.1.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.0.0",
-    "wrangler": "^4.173.1",
+    "@cloudflare/vite-plugin": "^2.2.1",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "afpnews-api": "^3.8.1",
+    "cf": "^1.2.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
     "zod": "^4.6.7"
   }
 }

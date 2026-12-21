@@ -152,7 +152,7 @@ export async function createHttpApp(config: HttpConfig) {
   app.options('/.well-known/oauth-protected-resource/mcp', wellKnown);
 
   app.post('/oauth/register', async (c) => {
-    const body = await c.req.json().catch(() => ({}));
+    const body = (await c.req.json().catch(() => ({}))) as { redirect_uris?: unknown };
     return c.json({
       client_id: serverUrl,
       client_id_issued_at: Math.floor(Date.now() / 1000),
