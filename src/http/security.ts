@@ -2,7 +2,7 @@ export function generateNonce(): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64');
 }
 
-// Explicit https allowlist (MCP_ALLOWED_REDIRECT_URIS, see wrangler.toml) — closes the OAuth
+// Explicit https allowlist (MCP_ALLOWED_REDIRECT_URIS, see cloudflare.config.ts) — closes the OAuth
 // open-redirect hole. localhost/127.0.0.1 is handled separately as a pattern in isAllowedRedirectUri().
 // `env` takes a plain object (not just process.env) so this also works from a Worker's `env` binding.
 export function buildAllowedUris(env: Record<string, string | undefined> = process.env): string[] {
