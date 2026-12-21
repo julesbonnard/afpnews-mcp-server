@@ -18,20 +18,13 @@ export async function sha256Base64Url(input: string): Promise<string> {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export type AfpTokenPayload = {
-  at: string;
-  rt: string;
-  exp: number;
-  u: string;
-  aud: string;
-  session?: Record<string, string>;
-};
+export type AfpTokenPayload = { at: string; rt: string; exp: number; u: string; aud: string };
 
 export async function encryptAfpToken(key: Uint8Array, payload: AfpTokenPayload): Promise<string> {
   // Expire the JWE when the AFP token expires (min 60s from now)
   const ttlSeconds = Math.max(60, Math.floor((payload.exp - Date.now()) / 1000));
 
-  return new EncryptJWT({ at: payload.at, rt: payload.rt, texp: payload.exp, u: payload.u, aud: payload.aud, s: payload.session })
+  return new EncryptJWT({ at: payload.at, rt: payload.rt, texp: payload.exp, u: payload.u, aud: payload.aud })
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
     .setIssuedAt()
     .setExpirationTime(`${ttlSeconds}s`)
@@ -40,9 +33,9 @@ export async function encryptAfpToken(key: Uint8Array, payload: AfpTokenPayload)
 
 export async function decryptAfpToken(key: Uint8Array, token: string): Promise<AfpTokenPayload> {
   const { payload } = await jwtDecrypt(token, key);
-  const { at, rt, texp, u, aud, s } = payload as { at: string; rt: string; texp: number; u: string; aud: string; s?: Record<string, string> };
+  const { at, rt, texp, u, aud } = payload as { at: string; rt: string; texp: number; u: string; aud: string };
   if (!at || !u) throw new Error('Invalid access token payload');
-  return { at: at as string, rt: (rt as string) || '', exp: (texp as number) || 0, u: u as string, aud: (aud as string) || '', session: s };
+  return { at: at as string, rt: (rt as string) || '', exp: (texp as number) || 0, u: u as string, aud: (aud as string) || '' };
 }
 
 // Refresh token: contains AFP refresh token only — no user credentials stored

@@ -41,18 +41,13 @@ export type HttpConfig = {
   allowedUris: string[];
 };
 
-/** What a host app attaches to each access token (e.g. its own backend session). Sealed: MCP clients never see it. */
-export type HostSession = { data: Record<string, string>; expiresAt: number };
-
 export type HttpAppConfig = Pick<HttpConfig, 'jwtSecret' | 'serverUrl' | 'allowedUris'> & {
   /** A fresh, signed-out AFP client. */
   afpClient: () => ApiCore;
   /** Checked once AFP has accepted the user, at sign-in and at each renewal. */
   isAllowed?: (username: string) => Promise<boolean>;
-  /** Called every time an access token is issued, i.e. at sign-in and at each renewal. */
-  openSession?: (username: string) => Promise<HostSession>;
-  /** `apicore` is signed in as the user. Defaults to buildServer. */
-  createServer?: (apicore: ApiCore, session: Record<string, string>) => McpServer;
+  /** `apicore` is signed in as `username`, whom AFP has accepted. Defaults to buildServer. */
+  createServer?: (apicore: ApiCore, username: string) => McpServer;
   /** Accept Microsoft Power Platform redirect URIs, which are specific to each connector. */
   allowPowerPlatform?: boolean;
 };
@@ -97,7 +92,6 @@ export async function createHttpApp(config: HttpConfig | HttpAppConfig) {
     allowedUris,
     afpClient,
     isAllowed = async () => true,
-    openSession,
     createServer = buildServer,
     allowPowerPlatform = false,
   } = 'afpClient' in config ? config : defaultAppConfig(config);
@@ -132,18 +126,15 @@ export async function createHttpApp(config: HttpConfig | HttpAppConfig) {
   };
 
   const mintTokenResponse = async (afpToken: AfpAuthToken, username: string) => {
-    const session = await openSession?.(username);
-    const expires = Math.min(afpToken.tokenExpires, session?.expiresAt ?? Infinity);
     const accessToken = await encryptAfpToken(accessKey, {
       at: afpToken.accessToken,
       rt: afpToken.refreshToken,
-      exp: expires,
+      exp: afpToken.tokenExpires,
       u: username,
       aud: resourceUrl.toString(),
-      session: session?.data,
     });
     const refreshToken = await encryptAfpRefreshToken(refreshKey, afpToken.refreshToken, username);
-    const expiresIn = Math.max(60, Math.floor((expires - Date.now()) / 1000));
+    const expiresIn = Math.max(60, Math.floor((afpToken.tokenExpires - Date.now()) / 1000));
     return { access_token: accessToken, token_type: 'bearer', expires_in: expiresIn, refresh_token: refreshToken };
   };
 
@@ -160,7 +151,7 @@ export async function createHttpApp(config: HttpConfig | HttpAppConfig) {
         scopes: [],
         expiresAt: Math.floor(payload.exp / 1000),
         resource: resourceUrl,
-        extra: { accessToken: payload.at, refreshToken: payload.rt, session: payload.session ?? {} },
+        extra: { accessToken: payload.at, refreshToken: payload.rt },
       };
     },
   };
@@ -169,18 +160,16 @@ export async function createHttpApp(config: HttpConfig | HttpAppConfig) {
 
   const mcpHandler = createMcpHandler(
     async (ctx: McpRequestContext) => {
-      const extra = ctx.authInfo?.extra as
-        | { accessToken: string; refreshToken: string; session: Record<string, string> }
-        | undefined;
-      if (!extra) throw new Error('Missing AFP auth context');
+      const extra = ctx.authInfo?.extra as { accessToken: string; refreshToken: string } | undefined;
+      if (!ctx.authInfo || !extra) throw new Error('Missing AFP auth context');
       const apicore = afpClient();
       apicore.token = {
         accessToken: extra.accessToken,
         refreshToken: extra.refreshToken,
-        tokenExpires: (ctx.authInfo?.expiresAt ?? 0) * 1000,
+        tokenExpires: (ctx.authInfo.expiresAt ?? 0) * 1000,
         authType: 'credentials',
       };
-      return createServer(apicore, extra.session);
+      return createServer(apicore, ctx.authInfo.clientId);
     },
     { legacy: 'stateless', onerror: (error) => console.error('MCP handler error:', error) },
   );

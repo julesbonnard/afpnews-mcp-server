@@ -11,8 +11,7 @@ const token = (app: Awaited<ReturnType<typeof createHttpApp>>, body: Record<stri
   app.request(`${base}/oauth/token`, { method: 'POST', body: new URLSearchParams(body) });
 
 describe('createHttpApp embedded in a host app', () => {
-  it('reopens the host session at each issue, seals it, and hands it to createServer', async () => {
-    let opened = 0;
+  it('hands createServer a signed-in client and the user, and stops when access is withdrawn', async () => {
     let allowed = true;
     const seen: unknown[] = [];
     const app = await createHttpApp({
@@ -24,12 +23,8 @@ describe('createHttpApp embedded in a host app', () => {
           authenticate: async () => ({ accessToken: 'at', refreshToken: 'rt', tokenExpires: Date.now() + 7200_000 }),
         }) as unknown as ApiCore,
       isAllowed: async () => allowed,
-      openSession: async username => ({
-        data: { key: `${username}-secret-${++opened}` },
-        expiresAt: Date.now() + 600_000,
-      }),
-      createServer: (apicore, session) => {
-        seen.push({ at: (apicore.token as { accessToken: string }).accessToken, session });
+      createServer: (apicore, username) => {
+        seen.push({ at: (apicore.token as { accessToken: string }).accessToken, username });
         return buildServer(apicore);
       },
     });
@@ -41,14 +36,10 @@ describe('createHttpApp embedded in a host app', () => {
       redirect_uri: redirectUri,
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     })).json();
-    expect(opened).toBe(0);
 
     const first = await (await token(app, {
       grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri,
     })).json();
-    // The shorter of the two lifetimes wins
-    expect(first.expires_in).toBeLessThanOrEqual(600);
-    expect(JSON.stringify(first)).not.toContain('jdoe-secret');
 
     const renewed = await (await token(app, { grant_type: 'refresh_token', refresh_token: first.refresh_token })).json();
     const res = await app.request(`${base}/mcp`, {
@@ -62,9 +53,9 @@ describe('createHttpApp embedded in a host app', () => {
     });
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('afp_search_articles');
-    expect(seen[0]).toEqual({ at: 'at', session: { key: 'jdoe-secret-2' } });
+    expect(seen[0]).toEqual({ at: 'at', username: 'jdoe' });
 
-    // Access withdrawn: neither renewal nor a new sign-in, and no session opened
+    // Access withdrawn: neither renewal nor a new sign-in
     allowed = false;
     expect((await token(app, { grant_type: 'refresh_token', refresh_token: first.refresh_token })).status).toBe(401);
     const denied = await token(app, {
@@ -72,6 +63,5 @@ describe('createHttpApp embedded in a host app', () => {
     });
     expect(denied.status).toBe(403);
     expect(denied.headers.get('cache-control')).toBe('no-store');
-    expect(opened).toBe(2);
   });
 });
